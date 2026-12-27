@@ -49,3 +49,56 @@ jobs:
           else
             python -m examples.thermostat_house.model
           fi
+      - name: Check the thermostat files and hashes
+        run: |
+          test ! -e examples/thermostat_house
+          cp -R verification/thermostat_house examples/
+          sha256sum -c verification/hashes
+          ruff format --check examples/thermostat_house
+          ruff check examples/thermostat_house
+          codespell examples/thermostat_house
+      - name: Test fractional switches and moving limits
+        if: "!cancelled()"
+        run: |
+          python -m pytest -v -Werror -Wdefault::PendingDeprecationWarning examples/thermostat_house
+          python examples/thermostat_house/model.py
+      - name: Verify the repository smoke test
+        if: "!cancelled()"
+        run: python -m pytest -rA -Werror -Wdefault::PendingDeprecationWarning test_examples.py -k 'ThermostatHouse or thermostat_house'
+      - name: Render the Solara components
+        if: "!cancelled()"
+        env:
+          MPLBACKEND: Agg
+        run: |
+          python - <<'PY'
+          import solara
+          from examples.thermostat_house.app import model, page
+          from mesa.visualization.utils import update_counter
+          widget, ctx = solara.render(page, handle_error=False)
+          try:
+              model.run_until(7)
+              update_counter.value += 1
+              assert not model.room.heater_on
+              assert abs(model.room.temperature - 21.35) < 1e-10
+              print(type(widget).__name__, model.time, model.room.temperature)
+          finally:
+              ctx.close()
+          PY
+      - name: Remove the upper switch as a negative control
+        if: "!cancelled()"
+        run: |
+          python - <<'PY'
+          import pathlib, subprocess as sp, sys
+          path = pathlib.Path('examples/thermostat_house/agents.py')
+          src = path.read_text()
+          broken = src.replace('self._temperature.rate = self.model.scenario.cooling_rate','pass').replace('self.rate = self.model.scenario.cooling_rate','pass')
+          assert broken.count('pass') == src.count('pass') + 2
+          try:
+              path.write_text(broken)
+              cmd=[sys.executable,'-m','pytest','-q','examples/thermostat_house','-k','crossings_without_plot_samples']
+              result=sp.run(cmd,stdout=sp.PIPE,stderr=sp.STDOUT,text=True)
+              print(result.stdout)
+              assert result.returncode == 1 and '1 failed' in result.stdout and 'assert not model.room.heater_on' in result.stdout
+          finally:
+              path.write_text(src)
+          PY
