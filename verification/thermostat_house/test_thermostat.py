@@ -11,6 +11,7 @@ def test_crossings_without_plot_samples():
             pass
 
     model = UnsampledHouse()
+    assert model.datacollector.get_model_vars_dataframe()["Heater"].iloc[0] == 1
     # The first switch is at t=6. Cooling the next degree takes 1 / 0.15.
     model.run_until(5.5)
     assert model.room.temperature == pytest.approx(21.375)

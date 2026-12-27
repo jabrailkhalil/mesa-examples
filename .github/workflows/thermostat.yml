@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [alpha2, main]
+        version: [alpha3, main]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -33,22 +33,18 @@ jobs:
       - name: Install the pinned Mesa build
         run: |
           if [ "${{ matrix.version }}" = main ]; then
-            python -m pip install -q "mesa[network,viz] @ git+https://github.com/mesa/mesa@31c646ecb7cd2701c973def3f5c99c279d859f4b"
+            python -m pip install -q "mesa[network,viz] @ git+https://github.com/mesa/mesa@e1e67dd769b6d183c004629ecd8db0e5647741a8"
           else
-            python -m pip install -q "mesa[network,viz]==4.0.0a2"
+            python -m pip install -q "mesa[network,viz]==4.0.0a3"
           fi
           python -m pip install -q pytest ruff==0.16.10 codespell==2.4.3
           python -c "import mesa; print(mesa.__version__)"
       - name: Reproduce the old example against both versions
         working-directory: original
         run: |
-          if [ "${{ matrix.version }}" = main ]; then
-            if python -m examples.thermostat_house.model > run.log 2>&1; then exit 1; fi
-            cat run.log
-            grep -F "ModuleNotFoundError: No module named 'mesa.experimental.states'" run.log
-          else
-            python -m examples.thermostat_house.model
-          fi
+          if python -m examples.thermostat_house.model > run.log 2>&1; then exit 1; fi
+          cat run.log
+          grep -F "ModuleNotFoundError: No module named 'mesa.experimental.states'" run.log
       - name: Check the thermostat files and hashes
         run: |
           test ! -e examples/thermostat_house
@@ -62,6 +58,20 @@ jobs:
         run: |
           python -m pytest -v -Werror -Wdefault::PendingDeprecationWarning examples/thermostat_house
           python examples/thermostat_house/model.py
+          python - <<'PY'
+          from examples.thermostat_house.model import ThermostatHouse
+          a, b = ThermostatHouse(), ThermostatHouse()
+          for m in (a, b):
+              m.run_until(4)
+          b.room.set_limits(20.5, 22)
+          for m in (a, b):
+              m.run_until(7)
+              print(m.time, m.room.temperature, m.room.heater_on)
+          assert not a.room.heater_on and abs(a.room.temperature - 21.35) < 1e-10
+          assert b.room.heater_on and abs(b.room.temperature - 21.75) < 1e-10
+          b.run_until(8)
+          assert not b.room.heater_on and b.room.temperature == 22
+          PY
       - name: Verify the repository smoke test
         if: "!cancelled()"
         run: python -m pytest -rA -Werror -Wdefault::PendingDeprecationWarning test_examples.py -k 'ThermostatHouse or thermostat_house'
@@ -91,8 +101,8 @@ jobs:
           import pathlib, subprocess as sp, sys
           path = pathlib.Path('examples/thermostat_house/agents.py')
           src = path.read_text()
-          broken = src.replace('self._temperature.rate = self.model.scenario.cooling_rate','pass').replace('self.rate = self.model.scenario.cooling_rate','pass')
-          assert broken.count('pass') == src.count('pass') + 2
+          broken = src.replace('self._temperature.rate = self.model.scenario.cooling_rate','pass')
+          assert broken.count('pass') == src.count('pass') + 1
           try:
               path.write_text(broken)
               cmd=[sys.executable,'-m','pytest','-q','examples/thermostat_house','-k','crossings_without_plot_samples']

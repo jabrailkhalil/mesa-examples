@@ -9,7 +9,7 @@ Starting at 20 °C, the room reaches 21.5 °C at time 6. The next switch happens
 From this directory, with Python 3.14, run
 
 ```sh
-python -m pip install "mesa[viz] @ git+https://github.com/mesa/mesa@31c646ecb7cd2701c973def3f5c99c279d859f4b"
+python -m pip install "mesa[viz]==4.0.0a3"
 python model.py
 solara run app.py
 ```
@@ -28,9 +28,6 @@ print(house.room.temperature, house.room.heater_on)  # 21.75 True
 
 Raising the upper limit postpones the first switch from time 6 to time 8. Moving both limits past the current temperature can also force a switch. Advance the simulation to process the event.
 
-## Which API runs?
-
-- On [Mesa main at 31c646e](https://github.com/mesa/mesa/commit/31c646ecb7cd2701c973def3f5c99c279d859f4b), `ContinuousValue` predicts the temperature. I register the heater callbacks with `when_below` and `when_above`. Setting a threshold's `limit` reschedules the event.
-- The pre-release job uses Mesa 4.0.0a2. It still has `ContinuousState` and `Threshold` descriptors. The fallback in `agents.py` uses observable limits for future crossings and explicitly handles a jump across the current temperature.
+The room uses Mesa’s experimental `ContinuousValue`. The two callbacks registered with `when_below` and `when_above` change the temperature’s rate. Assigning a new `limit` reschedules the switch, even if the temperature has already passed it.
 
 Run `python -m pytest examples/thermostat_house` from the repository root with pytest installed. The tests check fractional crossing times, a change to an already scheduled switch, and both directions of a dial jump.
