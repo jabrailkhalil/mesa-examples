@@ -1,7 +1,7 @@
 name: Thermostat compatibility
 on:
   push:
-    branches: [validation/thermostat-dec27]
+    branches: [validation/thermostat-dec31]
     paths:
       - '.github/workflows/thermostat.yml'
       - 'verification/**'
@@ -19,6 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: 2b56b11bb203d008e1d232137b7fb7e525e8af4f
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          sparse-checkout: verification
+          path: receipt
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
@@ -33,7 +39,7 @@ jobs:
       - name: Install the pinned Mesa build
         run: |
           if [ "${{ matrix.version }}" = main ]; then
-            python -m pip install -q "mesa[network,viz] @ git+https://github.com/mesa/mesa@e1e67dd769b6d183c004629ecd8db0e5647741a8"
+            python -m pip install -q "mesa[network,viz] @ git+https://github.com/mesa/mesa@615ea2599cd070b02d23058b5ccc3c803077edbd"
           else
             python -m pip install -q "mesa[network,viz]==4.0.0a3"
           fi
@@ -47,9 +53,8 @@ jobs:
           grep -F "ModuleNotFoundError: No module named 'mesa.experimental.states'" run.log
       - name: Check the thermostat files and hashes
         run: |
-          test ! -e examples/thermostat_house
-          cp -R verification/thermostat_house examples/
-          sha256sum -c verification/hashes
+          test "$(git rev-parse HEAD:examples/thermostat_house)" = 4a12209c7e685a9859df8126f1fcf047d4e584ba
+          sha256sum -c receipt/verification/hashes
           ruff format --check examples/thermostat_house
           ruff check examples/thermostat_house
           codespell examples/thermostat_house
@@ -112,3 +117,13 @@ jobs:
           finally:
               path.write_text(src)
           PY
+      - name: Check both renders skipped without Solara in the main job
+        if: "${{ !cancelled() && matrix.version == 'main' }}"
+        env:
+          MPLBACKEND: Agg
+        run: |
+          set -o pipefail
+          python -m pytest -rA -Werror -Wdefault::PendingDeprecationWarning \
+            examples/tram_model/test_tram_model.py::test_app_starts_with_the_model_its_controls_show \
+            examples/predator_stalking/test_predator_stalking.py::test_page_renders_field_and_plot | tee renders.log
+          grep -F '2 passed' renders.log
