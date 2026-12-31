@@ -1,0 +1,96 @@
+name: Thermostat against a closed-form solution
+on:
+  push:
+    branches: [validation/thermostat-switches-2b56b11b]
+    paths: ['.github/workflows/switches.yml']
+permissions:
+  contents: read
+jobs:
+  trajectory:
+    if: github.repository == 'jabrailkhalil/mesa-examples'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [main, '4.0.0a3']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 2b56b11bb203d008e1d232137b7fb7e525e8af4f
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.14'
+      - name: Pin both sources
+        run: |
+          test "$(git rev-parse HEAD:examples/thermostat_house)" = 4a12209c7e685a9859df8126f1fcf047d4e584ba
+          if [ "${{ matrix.version }}" = main ]; then
+            python -m pip install -q "mesa[network,viz] @ git+https://github.com/mesa/mesa@615ea2599cd070b02d23058b5ccc3c803077edbd"
+          else
+            python -m pip install -q "mesa[network,viz]==4.0.0a3"
+          fi
+      - name: Compare 500 seeded rooms with moving thresholds
+        run: |
+          python - <<'PY'
+          from collections import Counter
+          from fractions import Fraction as F
+          import random
+          import mesa
+          from examples.thermostat_house.model import ThermostatHouse, ThermostatScenario
+          print("Mesa", mesa.__version__)
+
+          def advance(x, heating, low, high, up, down, dt):
+              # After the first switch, the trajectory is a triangular wave.
+              if x <= low:
+                  heating = True
+              elif x >= high:
+                  heating = False
+              to_low = (high - low) / down
+              to_high = (high - low) / up
+              first = (high - x) / up if heating else (x - low) / down
+              if dt < first:
+                  return x + dt * (up if heating else -down), heating
+              phase = (dt - first + (to_high if heating else 0)) % (to_low + to_high)
+              if phase < to_high:
+                  return low + up * phase, True
+              return high - down * (phase - to_high), False
+
+          # Dyadic times, rates and limits make exact comparisons possible at crossings.
+          rng = random.Random(495)
+          hits = Counter()
+          for run in range(500):
+              low = F(rng.randrange(140, 176), 8)
+              high = low + F(rng.randrange(1, 25), 8)
+              x = (low - 1, low, (low + high) / 2, high, high + 1)[run % 5]
+              up, down = (F(1, 2**rng.randrange(1, 5)) for _ in range(2))
+              active = x <= low
+              house = ThermostatHouse(ThermostatScenario(
+                  initial_temperature=float(x), heat_on_temp=float(low),
+                  heat_off_temp=float(high), heating_rate=float(up), cooling_rate=-float(down)
+              ))
+              frame = house.datacollector.get_model_vars_dataframe()
+              assert len(frame) == 1
+              assert frame["Heater"].iloc[0] == int(active) and frame["Temperature"].iloc[0] == x
+              hits['cold_start' if active else 'warm_start'] += 1
+              now = F(0)
+              for i in range(11):
+                  if i and i % 2 == 0:
+                      low = F(rng.randrange(136, 184), 8)
+                      high = low + F(rng.randrange(1, 25), 8)
+                      house.room.set_limits(float(low), float(high))
+                      hits["dial_changes"] += 1
+                  dt = F(rng.randrange(1, 49), 8)
+                  x, active = advance(x, active, low, high, up, down, dt)
+                  now += dt
+                  house.run_until(float(now))
+                  actual = (house.room.temperature, house.room.heater_on)
+                  assert actual == (x, active), (run, i, now, (x, active), actual, low, high, up, down)
+                  hits["exact_crossings"] += x in (low, high)
+                  hits["samples_after_start"] += 1
+          print("PASS", dict(hits))
+          assert hits["exact_crossings"] > 0
+          assert hits["cold_start"] == 200 and hits["warm_start"] == 300
+          assert hits["dial_changes"] == 2500 and hits["samples_after_start"] == 5500
+          PY
+          git diff --exit-code
